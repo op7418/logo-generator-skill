@@ -35,6 +35,29 @@ The skill leverages Gemini 3.1 Flash Image Preview (Nano Banana) to generate hig
 - **Professional Showcase**: 12 curated background styles (void, frosted, fluid, spotlight, analog liquid, LED matrix, editorial, iridescent, morning, clinical, UI container, Swiss flat)
 - **Nano Banana Integration**: High-end showcase images using Gemini 3.1 Flash Image Preview
 - **Interactive Previews**: Beautiful HTML showcases with hover effects and smooth transitions
+- **Multi-Generation Modes**: API mode (default), Native Agent mode, Auto mode
+
+### Multi-Generation Modes
+
+This skill supports multiple generation modes for showcase image creation:
+
+#### API Mode (Default)
+- Uses Gemini / Nano Banana API for image generation
+- Requires `GEMINI_API_KEY` environment variable
+- Generates high-quality showcase images directly
+- Default behavior when no mode is specified
+
+#### Native Agent Mode
+- Outputs structured prompt packs (JSON + Markdown)
+- Does not require `GEMINI_API_KEY`
+- Designed for host agents with native image generation capabilities (Codex, ChatGPT, Claude Code)
+- Host agent uses prompt pack to generate showcase images natively
+
+#### Auto Mode
+- Conservative heuristic for mode selection
+- Uses native mode only when `HOST_AGENT_NATIVE_GENERATION=1` is set; otherwise falls back to API mode
+
+**Configuration**
 
 ### Installation
 
@@ -108,6 +131,9 @@ Generate 6 logo variants for "CloudSync" - a file sync tool
 Show me the logo in different background styles
 
 Export the logo as PNG at 2048x2048
+
+# Native mode example
+LOGO_GENERATOR_MODE=native Generate showcase for my logo
 ```
 
 ### Workflow Phases
@@ -174,7 +200,8 @@ logo-generator/
 ├── .env.example               # Environment variables template
 ├── scripts/
 │   ├── svg_to_png.py          # SVG to PNG converter
-│   └── generate_showcase.py   # Showcase image generator
+│   ├── generate_showcase.py   # Showcase image generator (API/native modes)
+│   └── native_mode.py         # Native mode prompt pack generator
 ├── references/
 │   ├── design_patterns.md     # Comprehensive design guide
 │   ├── background_styles.md   # Background style specifications
@@ -188,7 +215,7 @@ logo-generator/
 
 - Python 3.8+
 - Dependencies: `google-genai`, `python-dotenv`, `cairosvg`, `Pillow`
-- Gemini API key (for showcase generation)
+- Gemini API key (for API mode showcase generation)
 
 ### API Configuration
 
@@ -252,6 +279,29 @@ Contributions welcome! Please feel free to submit issues or pull requests.
 - **专业展示**：12 种精选背景风格（绝对虚空、磨砂穹顶、流体深渊、聚光灯、物理流体、LED 矩阵、编辑纸张、幻彩透砂、晨曦光晕、临床工作室、UI 容器、瑞士扁平）
 - **Nano Banana 集成**：使用 Gemini 3.1 Flash Image Preview 生成高端展示图
 - **交互式预览**：精美的 HTML 展示页面，带悬停效果和流畅过渡
+- **多模式生成**：API 模式（默认）、Native Agent 模式、Auto 模式
+
+### 多模式生成
+
+本技能支持多种展示图生成模式：
+
+#### API 模式（默认）
+- 使用 Gemini / Nano Banana API 生成图像
+- 需要 `GEMINI_API_KEY` 环境变量
+- 直接生成高质量展示图
+- 未指定模式时的默认行为
+
+#### Native Agent 模式
+- 输出结构化 prompt pack（JSON + Markdown）
+- 不需要 `GEMINI_API_KEY`
+- 专为具备原生图像生成能力的宿主 agent 设计（Codex、ChatGPT、Claude Code）
+- 宿主 agent 使用 prompt pack 原生生成展示图
+
+#### Auto 模式
+- 保守启发式模式选择
+- 仅在设置 `HOST_AGENT_NATIVE_GENERATION=1` 时使用 native 模式；否则回退到 API 模式
+
+**配置**
 
 ### 安装方式
 
@@ -391,7 +441,8 @@ logo-generator/
 ├── .env.example               # 环境变量模板
 ├── scripts/
 │   ├── svg_to_png.py          # SVG 转 PNG 工具
-│   └── generate_showcase.py   # 展示图生成器
+│   ├── generate_showcase.py   # 展示图生成器（API/native 模式）
+│   └── native_mode.py         # Native 模式 prompt pack 生成器
 ├── references/
 │   ├── design_patterns.md     # 综合设计指南
 │   ├── background_styles.md   # 背景风格规范
@@ -405,7 +456,7 @@ logo-generator/
 
 - Python 3.8+
 - 依赖：`google-genai`、`python-dotenv`、`cairosvg`、`Pillow`
-- Gemini API 密钥（用于展示图生成）
+- Gemini API 密钥（用于 API 模式展示图生成）
 
 ### API 配置
 

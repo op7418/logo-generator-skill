@@ -2,6 +2,11 @@
 """
 Generate logo showcase images using Nano Banana (Gemini Image Generation API).
 Supports both official Google API and third-party API endpoints.
+
+Multi-mode support:
+  - api (default): Uses Gemini/Nano Banana API for image generation
+  - native: Outputs structured prompt packs for host agent native image generation
+  - auto: Conservative heuristic - native if HOST_AGENT_NATIVE_GENERATION=1, else api
 """
 
 import os
@@ -12,13 +17,9 @@ from pathlib import Path
 from typing import Optional
 from dotenv import load_dotenv
 
-try:
-    from google import genai
-    from google.genai import types
-except ImportError:
-    print("Error: google-genai package not installed.")
-    print("Install with: pip install google-genai")
-    sys.exit(1)
+# NOTE: google-genai is NOT imported at the top level.
+# It is imported lazily inside the API mode branch of main()
+# so that native mode can run without google-genai installed.
 
 # Load environment variables
 load_dotenv()
@@ -27,6 +28,25 @@ load_dotenv()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 GEMINI_API_BASE_URL = os.getenv("GEMINI_API_BASE_URL", "").strip()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-image-preview")
+LOGO_GENERATOR_MODE = os.getenv("LOGO_GENERATOR_MODE", "api").strip().lower()
+HOST_AGENT_NATIVE_GENERATION = os.getenv("HOST_AGENT_NATIVE_GENERATION", "0").strip()
+
+# Mode determination function
+def determine_mode() -> str:
+    """Determine the generation mode based on environment variables."""
+    if LOGO_GENERATOR_MODE == "native":
+        return "native"
+    elif LOGO_GENERATOR_MODE == "api":
+        return "api"
+    elif LOGO_GENERATOR_MODE == "auto":
+        if HOST_AGENT_NATIVE_GENERATION == "1":
+            return "native"
+        else:
+            return "api"
+    else:
+        print(f"Warning: Unknown LOGO_GENERATOR_MODE '{LOGO_GENERATOR_MODE}', falling back to api")
+        return "api"
+
 
 # Background style prompts from the reference document
 BACKGROUND_STYLES = {
@@ -121,7 +141,7 @@ def generate_showcase_image(
 
     Args:
         logo_name: Name of the logo/product
-        reference_image_path: Path to the reference logo image (SVG exported as PNG)
+        reference_image_path: Path to reference logo image (SVG exported as PNG)
         style: Background style key (void, frosted, fluid, iridescent)
         output_path: Path to save the generated image
         product_description: Optional product description for context
@@ -135,6 +155,15 @@ def generate_showcase_image(
 
     if style not in BACKGROUND_STYLES:
         print(f"Error: Unknown style '{style}'. Available: {list(BACKGROUND_STYLES.keys())}")
+        return False
+
+    # Lazy import: google-genai is only needed for API mode
+    try:
+        from google import genai
+        from google.genai import types
+    except ImportError:
+        print("Error: google-genai package not installed.")
+        print("Install with: pip install google-genai")
         return False
 
     # Load reference image
@@ -251,46 +280,98 @@ def main():
                        help="Product description for context")
     parser.add_argument("--all-styles",
                        action="store_true",
-                       help="Generate all 13 styles")
+                       help="Generate all 12 styles")
 
     args = parser.parse_args()
 
-    # Create output directory
-    output_dir = Path("output")
-    output_dir.mkdir(exist_ok=True)
+    # Determine mode
+    mode = determine_mode()
+    print(f"Generation mode: {mode}")
 
-    if args.all_styles:
-        # Generate all 4 styles
-        success_count = 0
-        for style in BACKGROUND_STYLES.keys():
-            output_path = output_dir / f"{args.logo_name}_{style}.png"
-            if generate_showcase_image(
+    if mode == "native":
+        # Native mode: output prompt packs, no Gemini API calls
+        try:
+            import native_mode
+        except ImportError:
+            print("Error: native_mode.py not found. Please ensure it's in the scripts directory.")
+            sys.exit(1)
+
+        # Create output directory
+        output_dir = Path("output")
+        output_dir.mkdir(exist_ok=True)
+
+        if args.all_styles:
+            # Generate a single prompt pack with all 12 styles
+            success = native_mode.generate_all_styles_prompt_pack(
                 args.logo_name,
                 args.reference_image,
-                style,
+                str(output_dir),
+                args.description
+            )
+            if success:
+                print(f"\n✓ Generated prompt pack with {len(BACKGROUND_STYLES)} showcase scenes")
+            sys.exit(0 if success else 1)
+        else:
+            # Generate single style
+            if args.output:
+                output_path = Path(args.output).parent
+            else:
+                output_path = output_dir
+
+            success = native_mode.generate_prompt_pack(
+                args.logo_name,
+                args.reference_image,
+                args.style,
                 str(output_path),
                 args.description
-            ):
-                success_count += 1
-
-        print(f"\n✓ Generated {success_count}/{len(BACKGROUND_STYLES)} showcase images")
+            )
+            sys.exit(0 if success else 1)
     else:
-        # Generate single style
-        if args.output:
-            output_path = args.output
+        # API mode (original behavior)
+        # Import google-genai only when needed for API mode
+        try:
+            from google import genai
+            from google.genai import types
+        except ImportError:
+            print("Error: google-genai package not installed.")
+            print("Install with: pip install google-genai")
+            sys.exit(1)
+
+        # Create output directory
+        output_dir = Path("output")
+        output_dir.mkdir(exist_ok=True)
+
+        if args.all_styles:
+            # Generate all 12 styles
+            success_count = 0
+            for style in BACKGROUND_STYLES.keys():
+                output_path = output_dir / f"{args.logo_name}_{style}.png"
+                if generate_showcase_image(
+                    args.logo_name,
+                    args.reference_image,
+                    style,
+                    str(output_path),
+                    args.description
+                ):
+                    success_count += 1
+
+            print(f"\n✓ Generated {success_count}/{len(BACKGROUND_STYLES)} showcase images")
         else:
-            output_path = output_dir / f"{args.logo_name}_{args.style}.png"
+            # Generate single style
+            if args.output:
+                output_path = args.output
+            else:
+                output_path = output_dir / f"{args.logo_name}_{args.style}.png"
 
-        success = generate_showcase_image(
-            args.logo_name,
-            args.reference_image,
-            args.style,
-            str(output_path),
-            args.description
-        )
+            success = generate_showcase_image(
+                args.logo_name,
+                args.reference_image,
+                args.style,
+                str(output_path),
+                args.description
+            )
 
-        sys.exit(0 if success else 1)
-
+            sys.exit(0 if success else 1)
 
 if __name__ == "__main__":
     main()

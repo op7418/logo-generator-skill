@@ -1,12 +1,34 @@
 ---
 name: logo-generator
 description: >
-  Generate professional SVG logos and high-end showcase images. Use when the user wants to: (1) Create a logo or icon for their product/brand, (2) Generate logo design concepts based on product information, (3) Create professional logo showcase presentations with multiple background styles, (4) Export logos in various formats (SVG, PNG), or (5) Iterate on logo designs with different visual styles. Supports geometric patterns, dot matrix designs, line systems, and mixed compositions. Generates showcase images using Nano Banana (Gemini image generation) with 12 professional background styles.
+  Generate professional SVG logos and high-end showcase images. Use when the user wants to: (1) Create a logo or icon for their product/brand, (2) Generate logo design concepts based on product information, (3) Create professional logo showcase presentations with multiple background styles, (4) Export logos in various formats (SVG, PNG), or (5) Iterate on logo designs with different visual styles. Supports geometric patterns, dot matrix designs, line systems, and mixed compositions. Generates showcase images using Nano Banana (Gemini image generation) with 12 professional background styles. Supports multiple generation modes: API (default), Native Agent, and Auto.
 ---
 
 # Logo Generator
 
 Generate professional SVG logos and high-end showcase presentations for products and brands.
+
+## Generation Modes
+
+This skill supports multiple generation modes for showcase image creation:
+
+### API Mode (Default)
+- Uses Gemini / Nano Banana API for image generation
+- Requires `GEMINI_API_KEY` environment variable
+- Generates high-quality showcase images directly
+- Default behavior when no mode is specified
+
+### Native Agent Mode
+- Outputs structured prompt packs (JSON + Markdown)
+- Does not require `GEMINI_API_KEY`
+- Designed for host agents with native image generation capabilities (Codex, ChatGPT, Claude Code)
+- Host agent uses prompt pack to generate showcase images natively
+
+### Auto Mode
+- Conservative heuristic for mode selection
+- Uses native mode only when `HOST_AGENT_NATIVE_GENERATION=1` is set; otherwise falls back to API mode
+
+**Mode Configuration**
 
 ## Workflow
 
@@ -77,10 +99,11 @@ Once the user selects a preferred logo direction:
    - Explain why each style fits
 
 3. **Generate showcase images**
-   - Set up environment (copy `.env.example` to `.env`, add API key)
+   - Set up environment (copy `.env.example` to `.env`, add API key for API mode)
    - Use `scripts/generate_showcase.py` with `--all-styles` flag
    - Or generate specific styles individually
-   - Each image uses the PNG as reference with Nano Banana API
+   - **API mode**: Each image uses the PNG as reference with Nano Banana API
+   - **Native mode**: This step outputs prompt packs instead of API calls; the host agent generates images natively
 
 4. **Create final presentation webpage**
    - Combine SVG variants and showcase images
@@ -95,6 +118,7 @@ Provide the user with:
 - SVG files (editable vector format)
 - PNG exports (various sizes if requested)
 - Showcase images (4 professional backgrounds)
+- **Native mode**: Prompt pack files (JSON + Markdown)
 
 ## Key Design Principles
 
