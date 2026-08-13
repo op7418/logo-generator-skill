@@ -123,7 +123,13 @@ The `generate_showcase.py` script requires:
 - Environment variables in `.env` file
 - Reference PNG image (exported from SVG)
 
-Supports both official Google Gemini API and third-party endpoints via `GEMINI_API_BASE_URL`.
+Supports the official Google Gemini API, third-party Gemini endpoints via
+`GEMINI_API_BASE_URL`, and Atlas Cloud as an optional provider. Gemini remains
+the default. To use Atlas Cloud, set `IMAGE_PROVIDER=atlas` and
+`ATLASCLOUD_API_KEY`; optionally override `ATLASCLOUD_MODEL`. The Atlas path
+uploads the local reference image, submits one asynchronous image-edit job,
+polls it with a bounded loop, and downloads the result without forwarding the
+API key to the media host.
 
 ### Available Background Styles
 

@@ -207,6 +207,18 @@ GEMINI_API_BASE_URL=https://api.example.com/v1
 GEMINI_MODEL=gemini-3.1-flash-image-preview
 ```
 
+#### Atlas Cloud
+
+Gemini remains the default. To generate showcase images through Atlas Cloud,
+set the provider and API key below. The default Atlas model is discovered from
+the current image-edit catalog and can be overridden when needed.
+
+```env
+IMAGE_PROVIDER=atlas
+ATLASCLOUD_API_KEY=your_api_key_here
+ATLASCLOUD_MODEL=google/nano-banana-2-lite/edit-developer
+```
+
 ### License
 
 MIT License - feel free to use for personal or commercial projects
