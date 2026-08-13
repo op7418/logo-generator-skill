@@ -8,9 +8,14 @@ import os
 import sys
 import base64
 import argparse
+import re
+import time
+from urllib.parse import urljoin, urlparse
 from pathlib import Path
 from typing import Optional
 from dotenv import load_dotenv
+import requests
+from PIL import Image
 
 try:
     from google import genai
@@ -27,6 +32,14 @@ load_dotenv()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 GEMINI_API_BASE_URL = os.getenv("GEMINI_API_BASE_URL", "").strip()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-image-preview")
+IMAGE_PROVIDER = os.getenv("IMAGE_PROVIDER", "gemini").strip().lower()
+ATLASCLOUD_API_KEY = os.getenv("ATLASCLOUD_API_KEY", "").strip()
+ATLASCLOUD_MODEL = os.getenv(
+    "ATLASCLOUD_MODEL", "google/nano-banana-2-lite/edit-developer"
+).strip()
+ATLASCLOUD_API_BASE = "https://api.atlascloud.ai/api/v1"
+ATLAS_OUTPUT_HOST_SUFFIXES = (".atlascloud.ai", ".aliyuncs.com")
+PREDICTION_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
 
 # Background style prompts from the reference document
 BACKGROUND_STYLES = {
@@ -109,6 +122,157 @@ def load_reference_image(image_path: str) -> Optional[str]:
         return None
 
 
+def _atlas_data(response: requests.Response) -> dict:
+    response.raise_for_status()
+    body = response.json()
+    if body.get("code") not in (None, 0, 200, "0", "200"):
+        raise RuntimeError(body.get("message") or "Atlas Cloud API request failed")
+    data = body.get("data")
+    if not isinstance(data, dict):
+        raise RuntimeError("Atlas Cloud returned an unexpected response")
+    return data
+
+
+def _atlas_headers() -> dict[str, str]:
+    if not ATLASCLOUD_API_KEY:
+        raise RuntimeError("ATLASCLOUD_API_KEY not set in environment")
+    return {
+        "Authorization": f"Bearer {ATLASCLOUD_API_KEY}",
+        "Accept": "application/json",
+        "User-Agent": "logo-generator-atlas/1.0",
+    }
+
+
+def _upload_atlas_reference(reference_image_path: str) -> str:
+    with open(reference_image_path, "rb") as image_file:
+        response = requests.post(
+            f"{ATLASCLOUD_API_BASE}/model/uploadMedia",
+            headers=_atlas_headers(),
+            files={"file": (Path(reference_image_path).name, image_file, "image/png")},
+            timeout=60,
+        )
+    url = _atlas_data(response).get("download_url")
+    if not isinstance(url, str) or not url.startswith("https://"):
+        raise RuntimeError("Atlas Cloud upload returned no HTTPS URL")
+    return url
+
+
+def _validate_atlas_output_url(url: str) -> None:
+    parsed = urlparse(url)
+    hostname = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme != "https"
+        or parsed.username
+        or parsed.password
+        or not any(
+            hostname == suffix[1:] or hostname.endswith(suffix)
+            for suffix in ATLAS_OUTPUT_HOST_SUFFIXES
+        )
+    ):
+        raise RuntimeError("Atlas Cloud returned an untrusted output URL")
+
+
+def _download_atlas_output(url: str, output_path: str) -> None:
+    current_url = url
+    for _ in range(4):
+        _validate_atlas_output_url(current_url)
+        response = requests.get(
+            current_url,
+            headers={"User-Agent": "logo-generator-atlas/1.0"},
+            timeout=120,
+            stream=True,
+            allow_redirects=False,
+        )
+        if response.is_redirect:
+            current_url = urljoin(current_url, response.headers["Location"])
+            continue
+        response.raise_for_status()
+        size = 0
+        temporary = Path(f"{output_path}.part")
+        temporary.parent.mkdir(parents=True, exist_ok=True)
+        with temporary.open("wb") as output_file:
+            for chunk in response.iter_content(1024 * 1024):
+                if not chunk:
+                    continue
+                size += len(chunk)
+                if size > 100 * 1024 * 1024:
+                    raise RuntimeError("Atlas Cloud output exceeds 100 MB")
+                output_file.write(chunk)
+        output_format = {
+            ".png": "PNG",
+            ".jpg": "JPEG",
+            ".jpeg": "JPEG",
+            ".webp": "WEBP",
+        }.get(Path(output_path).suffix.lower())
+        if output_format:
+            with Image.open(temporary) as image:
+                image.save(output_path, format=output_format)
+            temporary.unlink()
+        else:
+            temporary.replace(output_path)
+        return
+    raise RuntimeError("Atlas Cloud output redirected too many times")
+
+
+def _generate_atlas_showcase(
+    prompt: str, reference_image_path: str, output_path: str
+) -> bool:
+    try:
+        image_url = _upload_atlas_reference(reference_image_path)
+        response = requests.post(
+            f"{ATLASCLOUD_API_BASE}/model/generateImage",
+            headers={**_atlas_headers(), "Content-Type": "application/json"},
+            json={
+                "model": ATLASCLOUD_MODEL,
+                "prompt": prompt,
+                "images": [image_url],
+                "aspect_ratio": "16:9",
+                "resolution": "1k",
+            },
+            timeout=50,
+        )
+        prediction_id = str(_atlas_data(response).get("id") or "")
+        if not PREDICTION_ID_PATTERN.fullmatch(prediction_id):
+            raise RuntimeError("Atlas Cloud returned an invalid prediction id")
+
+        transient_errors = 0
+        result = None
+        for _ in range(120):
+            time.sleep(3)
+            try:
+                poll_response = requests.get(
+                    f"{ATLASCLOUD_API_BASE}/model/prediction/{prediction_id}",
+                    headers=_atlas_headers(),
+                    timeout=30,
+                )
+                result = _atlas_data(poll_response)
+                transient_errors = 0
+            except requests.RequestException:
+                transient_errors += 1
+                if transient_errors > 3:
+                    raise
+                continue
+            status = str(result.get("status") or "").lower()
+            if status in {"completed", "succeeded", "success"}:
+                break
+            if status in {"failed", "cancelled", "canceled", "timeout", "error"}:
+                raise RuntimeError(result.get("error") or f"prediction {status}")
+        else:
+            raise TimeoutError("Atlas Cloud prediction did not finish within 6 minutes")
+
+        outputs = result.get("outputs") or result.get("output") or []
+        if isinstance(outputs, str):
+            outputs = [outputs]
+        if not outputs or not isinstance(outputs[0], str):
+            raise RuntimeError("Atlas Cloud prediction returned no output URL")
+        _download_atlas_output(outputs[0], output_path)
+        print(f"Showcase image saved: {output_path}")
+        return True
+    except Exception as error:
+        print(f"Error generating Atlas Cloud showcase image: {error}")
+        return False
+
+
 def generate_showcase_image(
     logo_name: str,
     reference_image_path: str,
@@ -129,10 +293,6 @@ def generate_showcase_image(
     Returns:
         True if successful, False otherwise
     """
-    if not GEMINI_API_KEY:
-        print("Error: GEMINI_API_KEY not set in environment")
-        return False
-
     if style not in BACKGROUND_STYLES:
         print(f"Error: Unknown style '{style}'. Available: {list(BACKGROUND_STYLES.keys())}")
         return False
@@ -148,7 +308,6 @@ def generate_showcase_image(
     # Determine logo color based on background style
     # Dark backgrounds use white logo, light backgrounds use black logo
     dark_styles = ["void", "frosted", "fluid", "spotlight", "analog_liquid", "led_matrix"]
-    light_styles = ["editorial", "iridescent", "morning", "clinical", "ui_container", "swiss_flat"]
 
     is_dark_bg = style in dark_styles
     logo_color = "pure white (#FFFFFF)" if is_dark_bg else "pure black (#000000)"
@@ -180,6 +339,15 @@ Use classic Swiss-style typography logic with extreme proportion contrast.
 
 CRITICAL: The logo graphic MUST be {logo_color}, perfectly centered, extracted from the reference image,
 rendered as pure flat vector with sharp edges."""
+
+    if IMAGE_PROVIDER == "atlas":
+        return _generate_atlas_showcase(prompt, reference_image_path, output_path)
+    if IMAGE_PROVIDER != "gemini":
+        print("Error: IMAGE_PROVIDER must be 'gemini' or 'atlas'")
+        return False
+    if not GEMINI_API_KEY:
+        print("Error: GEMINI_API_KEY not set in environment")
+        return False
 
     try:
         # Initialize client
